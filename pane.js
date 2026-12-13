@@ -266,7 +266,7 @@
   // ---------- Smart reply to a client enquiry (Dec 2026, Andrew only) ----------
   // n8n "Enquiry reply – Select Snippets (Andrew only)" reads the email, checks Vincere (adds the company and contact if missing),
   // takes three free times from Andrew's Outlook calendar and has Claude draft the reply in his style. The server also checks the user.
-  var AI_URL = 'https://n8n-4d6u.srv2126654.hstgr.cloud/webhook/enquiry/run', AI_USERS = [29640];
+  var AI_URL = 'https://n8n-4d6u.srv2126654.hstgr.cloud/webhook/enquiry/run', AI_PDF = 'https://n8n-4d6u.srv2126654.hstgr.cloud/webhook/enquiry/pdf', AI_USERS = [29640];
   var AI_T = { id: 'eai', ai: true, g: 'Enquiry responses', e: 'contact', n: 'Smart reply to this enquiry (AI)', ch: 'email', vars: [], body: function () { return AI.text || ''; } };
   var AI = { key: '', text: '', res: null };
   function aiOk() { var x = SESS(); return !!(x && AI_USERS.indexOf(Number(x.uid)) >= 0); }
@@ -292,7 +292,8 @@
       '<label>Your Outlook booking link (remembered)</label><input id="aiBook" placeholder="https://outlook.office.com/bookwithme/user/…">' +
       '<div class="btns"><button class="btn" type="button" id="aiGo">Write the reply</button></div><div class="st" id="aiSt"></div><div id="aiInfo"></div>' +
       '<div id="aiOut" hidden><label>Message</label><textarea id="body"></textarea><div id="pvBox" hidden><label>How the email will look</label><div id="pv" style="background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:8px;max-height:320px;overflow:auto;font-size:12px"></div></div>' +
-      '<div class="note">Lines in **double asterisks** are bold in the email. The reply keeps the email’s own subject; Outlook adds your signature. Attach the suggested PDFs in the reply window.</div>' +
+      '<div class="note">Lines in **double asterisks** are bold in the email. The reply keeps the email’s own subject; Outlook adds your signature.</div>' +
+      '<label class="chk"><input type="checkbox" id="aiAtt" checked> Attach the suggested PDFs to the reply</label>' +
       '<label class="chk"><input type="checkbox" id="log" checked> Log this reply on the person’s Vincere record</label>' +
       '<div class="btns"><button class="btn" type="button" id="rp">Reply in Outlook</button><button class="btn q" type="button" id="ra">Reply all</button><button class="btn q" type="button" id="cp">Copy</button></div><div class="st" id="st"></div></div>';
     $('#back').onclick = drawList; $('#aiBook').value = LS.get('booklink') || '';
@@ -331,19 +332,43 @@
   function copy() { var raw = $('#body').value, b = linkPlain(raw);
     if (window.ClipboardItem && (raw.split('\n').some(function (l) { return TBL_RE.test(l); }) || /\*\*[^*\n]+\*\*/.test(raw))) { navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mailHtml(raw)], { type: 'text/html' }), 'text/plain': new Blob([b], { type: 'text/plain' }) })]).then(function () { msg('Copied with the table.', 'ok'); }, function () { msg('Select the text and press Ctrl+C.', 'err'); }); return; }
     try { navigator.clipboard.writeText(b).then(function () { msg('Copied.', 'ok'); }, function () { msg('Select the text and press Ctrl+C.', 'err'); }); } catch (e) { msg('Select the text and press Ctrl+C.', 'err'); } }
+  // Smart enquiry reply (Dec 2026): Outlook cannot upload files into a reply that an add-in opened ("couldn't be attached"),
+  // so the suggested PDFs are fetched from n8n (Andrew's newest sent copy) and handed to Outlook when the reply opens.
   function reply(all) {
     if (!ITEM) { msg('Open an email first.', 'err'); return; }
     var body = $('#body').value, h = html(body);
-    try { if (all) ITEM.displayReplyAllForm({ htmlBody: h }); else ITEM.displayReplyForm({ htmlBody: h }); } catch (e) { msg('Outlook could not open the reply: ' + e.message, 'err'); return; }
-    if (!$('#log').checked) { msg('Reply opened. Check it and press Send.', 'ok'); return; }
-    msg('Reply opened. Logging it on Vincere…');
+    var want = (CUR && CUR.ai && AI.res && AI.res.attachments && $('#aiAtt') && $('#aiAtt').checked) ? AI.res.attachments.slice() : [];
+    var can = false; try { can = Office.context.requirements.isSetSupported('Mailbox', '1.15'); } catch (e) {}
+    if (!want.length) return openReply(all, body, h, [], []);
+    if (!can) return openReply(all, body, h, [], want);
+    msg('Getting the PDFs to attach…');
+    Promise.all(want.map(function (n) {
+      return fetch(AI_PDF, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sess: sessTok(), name: n }) })
+        .then(function (r) { return r.json(); }).catch(function (e) { return { ok: false, error: e.message }; });
+    })).then(function (rs) {
+      var att = [], miss = [];
+      rs.forEach(function (r, i) { if (r && r.ok && r.b64) att.push({ type: 'base64', name: r.name, base64: r.b64 }); else miss.push(want[i]); });
+      openReply(all, body, h, att, miss);
+    });
+  }
+  function openReply(all, body, h, att, miss) {
+    var d = { htmlBody: h }; if (att.length) d.attachments = att;
+    try { if (all) ITEM.displayReplyAllForm(d); else ITEM.displayReplyForm(d); }
+    catch (e) {
+      if (!att.length) { msg('Outlook could not open the reply: ' + e.message, 'err'); return; }
+      try { if (all) ITEM.displayReplyAllForm({ htmlBody: h }); else ITEM.displayReplyForm({ htmlBody: h }); } catch (e2) { msg('Outlook could not open the reply: ' + e2.message, 'err'); return; }
+      miss = miss.concat(att.map(function (a) { return a.name; }));
+    }
+    var extra = miss.length ? ' Attach by hand: ' + miss.join(', ') + '.' : (att.length ? ' PDFs attached.' : '');
+    if (!$('#log').checked) { msg('Reply opened.' + extra + ' Check it and press Send.', miss.length ? 'err' : 'ok'); return; }
+    msg('Reply opened.' + extra + ' Logging it on Vincere…');
     // ONE n8n run: find the sender in Vincere and log the reply on their record
     fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sess: sessTok(), action: 'log_by_email', type: 'contact', prefer: CUR.e === 'candidate' ? 'candidate' : 'contact', email: FROM.email, subject: 'RE: ' + (ITEM.subject || ''), body: linkPlain(body), channel: 'Email' }) })
       .then(function (r) { return r.json(); }).then(function (j) {
-        if (j && j.ok && j.logged) msg('Reply opened, and logged on ' + j.found.name + '’s Vincere record (' + (j.found.type === 'contact' ? 'client contact' : 'candidate') + ').', 'ok');
-        else if (j && j.ok && j.found === false) msg('Reply opened. ' + FROM.email + ' is not in Vincere, so nothing was logged.', 'err');
-        else { msg('Reply opened, but it was not logged: ' + ((j && j.error) || 'unknown error'), 'err'); if (j && /sign/i.test(j.error || '')) { sessClear(); askSignIn(load); } }
-      }).catch(function (e) { msg('Reply opened, but it was not logged (' + e.message + '). If you were signed out, sign in again and log it by hand.', 'err'); });
+        if (j && j.ok && j.logged) msg('Reply opened, and logged on ' + j.found.name + '’s Vincere record (' + (j.found.type === 'contact' ? 'client contact' : 'candidate') + ').' + extra, miss.length ? 'err' : 'ok');
+        else if (j && j.ok && j.found === false) msg('Reply opened.' + extra + ' ' + FROM.email + ' is not in Vincere, so nothing was logged.', 'err');
+        else { msg('Reply opened.' + extra + ' It was not logged: ' + ((j && j.error) || 'unknown error'), 'err'); if (j && /sign/i.test(j.error || '')) { sessClear(); askSignIn(load); } }
+      }).catch(function (e) { msg('Reply opened.' + extra + ' It was not logged (' + e.message + '). If you were signed out, sign in again and log it by hand.', 'err'); });
   }
   function getKey() { try { K = Office.context.roamingSettings.get('shkey') || ''; } catch (e) {} if (!K) K = LS.get('key') || ''; return K; }
   function askKey(cb) {
