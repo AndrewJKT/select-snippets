@@ -132,7 +132,11 @@
     t.body = function (v) { return v.lang === 'id' ? x.b(v) : be(v); };
     if (se || x.s) t.subj = function (v) { return v.lang === 'id' && x.s ? (typeof x.s === 'function' ? x.s(v) : x.s) : (se ? se(v) : ''); }; });
 
-  var ITEM = null, FROM = { name: '', email: '' }, ME = '', TV = {}, CUR = null;
+  var ITEM = null, FROM = { name: '', email: '' }, ME = '', TV = {}, CUR = null, COMPOSE = false, SUBJ = '';
+  // subject without RE:/FW: (in a reply window Outlook gives "RE: …")
+  function subj() { return COMPOSE ? SUBJ.replace(/^\s*((re|aw|fw|fwd|balas|teruskan)\s*:\s*)+/i, '') : String((ITEM && ITEM.subject) || ''); }
+  // in a reply window the buttons write into that reply instead of opening a new one
+  function fixBtns() { if (!COMPOSE) return; var rp = $('#rp'), ra = $('#ra'); if (rp) rp.textContent = 'Insert into this reply'; if (ra) ra.hidden = true; }
   function firstName(n) { n = String(n || '').trim(); if (/,/.test(n)) n = n.split(',')[1] || n; n = n.replace(/\(.*?\)/g, '').trim(); var w = n.split(/\s+/)[0] || ''; return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(); }
   function vars() {
     return Object.assign({ me: ME || '[your name]', full: FROM.name, name: TV.name != null ? TV.name : firstName(FROM.name), sal: TV.sal || 'Pak', email: FROM.email, phone: '', company: '',
@@ -187,7 +191,7 @@
       });
       i.addEventListener('change', function () { i.dispatchEvent(new Event('input')); });
     });
-    $('#rp').onclick = function () { reply(false); }; $('#ra').onclick = function () { reply(true); }; $('#cp').onclick = copy;
+    $('#rp').onclick = function () { reply(false); }; $('#ra').onclick = function () { reply(true); }; $('#cp').onclick = copy; fixBtns();
     if (t.mine) myBtns(t.mine);
     fill();
   }
@@ -283,9 +287,10 @@
   }
   function aiOpen() {
     CUR = AI_T; TV = {}; $('#list').hidden = true; var ed = $('#ed'); ed.hidden = false;
-    var key = ITEM ? (ITEM.itemId || ITEM.subject || '') + '|' + FROM.email : '';
+    var key = ITEM ? (ITEM.itemId || subj()) + '|' + FROM.email : '';
     if (AI.key !== key) { AI.key = key; AI.text = ''; AI.res = null; }
     ed.innerHTML = '<button class="back" type="button" id="back">← All templates</button><div style="font-weight:700;font-size:14px">✨ ' + esc(AI_T.n) + '</div>' +
+      (COMPOSE ? '' : '<div class="note" style="color:#1f2a37"><b>Tip:</b> to get the PDFs attached too, click <b>Reply all</b> in Outlook first, then open Select Snippets in that reply window.</div>') +
       '<div class="note">Reads this email, answers every question in your style and proposes an online discussion with three free times from your calendar. It also checks Vincere for the company and contact and adds them if they are missing.</div>' +
       '<div class="two"><div><label>Language</label><select id="aiLang"><option value="">Same as the email</option><option value="en">English</option><option value="id">Bahasa Indonesia</option></select></div><div><label>Vincere</label><select id="aiAdd"><option value="1">Add if missing</option><option value="0">Only check</option></select></div></div>' +
       '<label>Extra instruction (optional)</label><input id="aiExtra" placeholder="e.g. mention we placed a similar role last month; keep it short">' +
@@ -299,7 +304,7 @@
     $('#back').onclick = drawList; $('#aiBook').value = LS.get('booklink') || '';
     $('#aiBook').addEventListener('input', function () { LS.set('booklink', $('#aiBook').value.trim()); });
     $('#body').addEventListener('input', function () { AI.text = $('#body').value; pv(); });
-    $('#rp').onclick = function () { reply(false); }; $('#ra').onclick = function () { reply(true); }; $('#cp').onclick = copy;
+    $('#rp').onclick = function () { reply(false); }; $('#ra').onclick = function () { reply(true); }; $('#cp').onclick = copy; fixBtns();
     $('#aiGo').onclick = aiRun;
     if (AI.res) aiShow(AI.res);
     if (!ITEM) { $('#aiGo').disabled = true; $('#aiSt').textContent = 'Open the enquiry email first.'; }
@@ -315,7 +320,7 @@
     ITEM.body.getAsync(Office.CoercionType.Text, function (b) {
       if (b.status !== Office.AsyncResultStatus.Succeeded) { go.disabled = false; st.className = 'st err'; st.textContent = 'Outlook did not give the text of this email: ' + (b.error && b.error.message); return; }
       var rec = ''; try { rec = ITEM.dateTimeCreated ? new Date(ITEM.dateTimeCreated).toISOString() : ''; } catch (e) {}
-      var req = { sess: sessTok(), from: FROM, subject: ITEM.subject || '', body_text: String(b.value || '').slice(0, 20000), received: rec, book: $('#aiBook').value.trim(), lang: $('#aiLang').value, extra: $('#aiExtra').value.trim(), dry_run: $('#aiAdd').value === '0' };
+      var req = { sess: sessTok(), from: FROM, subject: subj(), body_text: (COMPOSE ? '(This is the reply window: Andrew’s draft and signature come first, then the client’s email quoted below. Reply to the quoted email.)\n\n' : '') + String(b.value || '').slice(0, 20000), received: rec, book: $('#aiBook').value.trim(), lang: $('#aiLang').value, extra: $('#aiExtra').value.trim(), dry_run: $('#aiAdd').value === '0' };
       fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) }).then(function (r) { return r.text(); }).then(function (t) {
         var j = null; try { j = JSON.parse(t); } catch (e) {}
         go.disabled = false;
@@ -338,8 +343,10 @@
     if (!ITEM) { msg('Open an email first.', 'err'); return; }
     var body = $('#body').value, h = html(body);
     var want = (CUR && CUR.ai && AI.res && AI.res.attachments && $('#aiAtt') && $('#aiAtt').checked) ? AI.res.attachments.slice() : [];
-    var can = false; try { can = Office.context.requirements.isSetSupported('Mailbox', '1.15'); } catch (e) {}
+    var can = false; try { can = Office.context.requirements.isSetSupported('Mailbox', COMPOSE ? '1.8' : '1.15'); } catch (e) {}
     if (!want.length) return openReply(all, body, h, [], []);
+    // a reply opened from the reading pane never takes attachments, so point Andrew to the reply window instead
+    if (!COMPOSE) return openReply(all, body, h, [], want, ' To attach the PDFs automatically, click Reply all in Outlook and open Select Snippets in that reply window.');
     if (!can) return openReply(all, body, h, [], want);
     msg('Getting the PDFs to attach…');
     Promise.all(want.map(function (n) {
@@ -353,9 +360,10 @@
   }
   // Opens the reply. With attachments it uses the Async call so a refusal is reported (the plain call fails silently and
   // no window appears); on a refusal it opens the reply again without them and says why.
-  function openReply(all, body, h, att, miss) {
+  function openReply(all, body, h, att, miss, tip) {
+    if (COMPOSE) return composeInsert(body, h, att, miss);
     var plain = function () { if (all) ITEM.displayReplyAllForm({ htmlBody: h }); else ITEM.displayReplyForm({ htmlBody: h }); };
-    if (!att.length) { try { plain(); } catch (e) { msg('Outlook could not open the reply: ' + e.message, 'err'); return; } return afterReply(body, miss, ''); }
+    if (!att.length) { try { plain(); } catch (e) { msg('Outlook could not open the reply: ' + e.message, 'err'); return; } return afterReply(body, miss, tip || ''); }
     var fn = all ? ITEM.displayReplyAllFormAsync : ITEM.displayReplyFormAsync;
     var fallback = function (why) {
       try { plain(); } catch (e2) { msg('Outlook could not open the reply: ' + e2.message, 'err'); return; }
@@ -370,18 +378,40 @@
       });
     } catch (e) { fallback(e.message); }
   }
+  // Reply window (Dec 2026): the pane runs inside a reply Andrew opened himself, so it writes the text at the cursor and
+  // attaches the PDFs there (Outlook accepts attachments in its own replies, not in ones an add-in opened).
+  function composeInsert(body, h, att, miss) {
+    msg('Adding the text to your reply…');
+    ITEM.body.setSelectedDataAsync(h, { coercionType: Office.CoercionType.Html }, function (r) {
+      if (r && r.status === Office.AsyncResultStatus.Failed) { msg('Outlook would not add the text (' + ((r.error && r.error.message) || 'no reason given') + '). Click Copy and paste it instead.', 'err'); return; }
+      var failed = [], why = '', i = 0;
+      var next = function () {
+        if (i >= att.length) return afterReply(body, miss.concat(failed), why);
+        var a = att[i++];
+        try {
+          ITEM.addFileAttachmentFromBase64Async(a.base64, a.name, { isInline: false }, function (x) {
+            if (x && x.status === Office.AsyncResultStatus.Failed) { failed.push(a.name); why = ' Outlook would not take a PDF (' + ((x.error && x.error.message) || 'no reason given') + ').'; }
+            next();
+          });
+        } catch (e) { failed.push(a.name); why = ' Outlook would not take a PDF (' + e.message + ').'; next(); }
+      };
+      if (att.length) msg('Text added. Attaching the PDFs…');
+      next();
+    });
+  }
+  function RO() { return COMPOSE ? 'Added to your reply' : 'Reply opened'; }
   function afterReply(body, miss, why) {
     var extra = why + (miss.length ? ' Attach by hand: ' + miss.join(', ') + '.' : '');
     if (!miss.length && CUR && CUR.ai && $('#aiAtt') && $('#aiAtt').checked && AI.res && AI.res.attachments && AI.res.attachments.length) extra = ' PDFs attached.';
-    if (!$('#log').checked) { msg('Reply opened.' + extra + ' Check it and press Send.', miss.length ? 'err' : 'ok'); return; }
-    msg('Reply opened.' + extra + ' Logging it on Vincere…');
+    if (!$('#log').checked) { msg(RO() + '.' + extra + ' Check it and press Send.', miss.length ? 'err' : 'ok'); return; }
+    msg(RO() + '.' + extra + ' Logging it on Vincere…');
     // ONE n8n run: find the sender in Vincere and log the reply on their record
-    fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sess: sessTok(), action: 'log_by_email', type: 'contact', prefer: CUR.e === 'candidate' ? 'candidate' : 'contact', email: FROM.email, subject: 'RE: ' + (ITEM.subject || ''), body: linkPlain(body), channel: 'Email' }) })
+    fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sess: sessTok(), action: 'log_by_email', type: 'contact', prefer: CUR.e === 'candidate' ? 'candidate' : 'contact', email: FROM.email, subject: 'RE: ' + subj(), body: linkPlain(body), channel: 'Email' }) })
       .then(function (r) { return r.json(); }).then(function (j) {
-        if (j && j.ok && j.logged) msg('Reply opened, and logged on ' + j.found.name + '’s Vincere record (' + (j.found.type === 'contact' ? 'client contact' : 'candidate') + ').' + extra, miss.length ? 'err' : 'ok');
-        else if (j && j.ok && j.found === false) msg('Reply opened.' + extra + ' ' + FROM.email + ' is not in Vincere, so nothing was logged.', 'err');
-        else { msg('Reply opened.' + extra + ' It was not logged: ' + ((j && j.error) || 'unknown error'), 'err'); if (j && /sign/i.test(j.error || '')) { sessClear(); askSignIn(load); } }
-      }).catch(function (e) { msg('Reply opened.' + extra + ' It was not logged (' + e.message + '). If you were signed out, sign in again and log it by hand.', 'err'); });
+        if (j && j.ok && j.logged) msg(RO() + ', and logged on ' + j.found.name + '’s Vincere record (' + (j.found.type === 'contact' ? 'client contact' : 'candidate') + ').' + extra, miss.length ? 'err' : 'ok');
+        else if (j && j.ok && j.found === false) msg(RO() + '.' + extra + ' ' + FROM.email + ' is not in Vincere, so nothing was logged.', 'err');
+        else { msg(RO() + '.' + extra + ' It was not logged: ' + ((j && j.error) || 'unknown error'), 'err'); if (j && /sign/i.test(j.error || '')) { sessClear(); askSignIn(load); } }
+      }).catch(function (e) { msg(RO() + '.' + extra + ' It was not logged (' + e.message + '). If you were signed out, sign in again and log it by hand.', 'err'); });
   }
   function getKey() { try { K = Office.context.roamingSettings.get('shkey') || ''; } catch (e) {} if (!K) K = LS.get('key') || ''; return K; }
   function askKey(cb) {
@@ -390,6 +420,21 @@
   }
   function load() {
     ITEM = Office.context.mailbox && Office.context.mailbox.item; ME = (Office.context.mailbox && Office.context.mailbox.userProfile && Office.context.mailbox.userProfile.displayName) || '';
+    COMPOSE = !!(ITEM && ITEM.body && typeof ITEM.body.setSelectedDataAsync === 'function');
+    if (COMPOSE) { // inside a reply: the person replied to is the first "To" recipient
+      $('#to').textContent = 'Reading your reply…';
+      var go = function () { if (CUR) open(CUR); else drawList(); };
+      ITEM.subject.getAsync(function (s) {
+        SUBJ = String((s && s.value) || '');
+        ITEM.to.getAsync(function (r) {
+          var x = ((r && r.value) || [])[0];
+          if (x) { FROM = { name: x.displayName || '', email: String(x.emailAddress || '').toLowerCase() }; $('#to').textContent = 'Writing to ' + (FROM.name || FROM.email) + (FROM.name ? ' <' + FROM.email + '>' : ''); }
+          else { FROM = { name: '', email: '' }; $('#to').textContent = 'Add the recipient to this email first.'; }
+          go();
+        });
+      });
+      return;
+    }
     if (ITEM && ITEM.from) { FROM = { name: ITEM.from.displayName || '', email: String(ITEM.from.emailAddress || '').toLowerCase() }; $('#to').textContent = 'Replying to ' + (FROM.name || FROM.email) + (FROM.name ? ' <' + FROM.email + '>' : ''); }
     else $('#to').textContent = 'Open an email to reply to.';
     if (CUR) open(CUR); else drawList();
