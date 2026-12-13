@@ -351,15 +351,28 @@
       openReply(all, body, h, att, miss);
     });
   }
+  // Opens the reply. With attachments it uses the Async call so a refusal is reported (the plain call fails silently and
+  // no window appears); on a refusal it opens the reply again without them and says why.
   function openReply(all, body, h, att, miss) {
-    var d = { htmlBody: h }; if (att.length) d.attachments = att;
-    try { if (all) ITEM.displayReplyAllForm(d); else ITEM.displayReplyForm(d); }
-    catch (e) {
-      if (!att.length) { msg('Outlook could not open the reply: ' + e.message, 'err'); return; }
-      try { if (all) ITEM.displayReplyAllForm({ htmlBody: h }); else ITEM.displayReplyForm({ htmlBody: h }); } catch (e2) { msg('Outlook could not open the reply: ' + e2.message, 'err'); return; }
-      miss = miss.concat(att.map(function (a) { return a.name; }));
-    }
-    var extra = miss.length ? ' Attach by hand: ' + miss.join(', ') + '.' : (att.length ? ' PDFs attached.' : '');
+    var plain = function () { if (all) ITEM.displayReplyAllForm({ htmlBody: h }); else ITEM.displayReplyForm({ htmlBody: h }); };
+    if (!att.length) { try { plain(); } catch (e) { msg('Outlook could not open the reply: ' + e.message, 'err'); return; } return afterReply(body, miss, ''); }
+    var fn = all ? ITEM.displayReplyAllFormAsync : ITEM.displayReplyFormAsync;
+    var fallback = function (why) {
+      try { plain(); } catch (e2) { msg('Outlook could not open the reply: ' + e2.message, 'err'); return; }
+      afterReply(body, miss.concat(att.map(function (a) { return a.name; })), ' Outlook would not take the PDFs (' + why + ').');
+    };
+    if (typeof fn !== 'function') { try { if (all) ITEM.displayReplyAllForm({ htmlBody: h, attachments: att }); else ITEM.displayReplyForm({ htmlBody: h, attachments: att }); } catch (e) { return fallback(e.message); } return afterReply(body, miss, ''); }
+    msg('Opening the reply with the PDFs…');
+    try {
+      fn.call(ITEM, { htmlBody: h, attachments: att }, function (r) {
+        if (r && r.status === Office.AsyncResultStatus.Failed) fallback((r.error && (r.error.message || r.error.name)) || 'no reason given');
+        else afterReply(body, miss, '');
+      });
+    } catch (e) { fallback(e.message); }
+  }
+  function afterReply(body, miss, why) {
+    var extra = why + (miss.length ? ' Attach by hand: ' + miss.join(', ') + '.' : '');
+    if (!miss.length && CUR && CUR.ai && $('#aiAtt') && $('#aiAtt').checked && AI.res && AI.res.attachments && AI.res.attachments.length) extra = ' PDFs attached.';
     if (!$('#log').checked) { msg('Reply opened.' + extra + ' Check it and press Send.', miss.length ? 'err' : 'ok'); return; }
     msg('Reply opened.' + extra + ' Logging it on Vincere…');
     // ONE n8n run: find the sender in Vincere and log the reply on their record
