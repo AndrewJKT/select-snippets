@@ -17,13 +17,15 @@
   var TBL_RE = /^\s*\|.*\|\s*$/;
   function tblCells(l) { return l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); }); }
   function tblPlain(text) { var head = null; return String(text || '').split('\n').map(function (l) { if (!TBL_RE.test(l)) { head = null; return l; } var c = tblCells(l); if (!head) { head = c; return null; } return '- ' + c[0].split('; ').join(', ') + ' (' + c.slice(1, c.length - 2).join(', ') + '): ' + (c[c.length - 2] === c[c.length - 1] ? c[c.length - 1] : c[c.length - 2] + ' to ' + c[c.length - 1]); }).filter(function (l) { return l !== null; }).join('\n'); }
-  function linkPlain(text) { return tblPlain(String(text || '')).replace(MD_LINK, '$1 ($2)'); }
+  // **words** (Dec 2026, smart enquiry reply): bold in emails, plain words everywhere else.
+  var BOLD_RE = /\*\*([^*\n]+)\*\*/g;
+  function linkPlain(text) { return tblPlain(String(text || '')).replace(MD_LINK, '$1 ($2)').replace(BOLD_RE, '$1'); }
   function mailHtml(text) {
     var e = function (x) { return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
     var out = [], list = [], lines = String(text || '').replace(/\r/g, '').split('\n');
     var UL = '<ul style="margin-top:0;margin-bottom:0;' + MAIL_STYLE + '">', LI = '<li style="' + MAIL_STYLE + '">';
     var flush = function () { if (!list.length) return; var h = UL, sub = false; list.forEach(function (it, i) { if (it.l === 0 || i === 0) { if (sub) { h += '</ul>'; sub = false; } if (i > 0) h += '</li>'; h += LI + lk(it.t); } else { if (!sub) { h += UL; sub = true; } h += LI + lk(it.t) + '</li>'; } }); if (sub) h += '</ul>'; out.push(h + '</li></ul>'); list = []; };
-    var lk = function (x) { return e(x).replace(MD_LINK, '<a href="$2" style="color:rgb(5,99,193);text-decoration:underline">$1</a>'); };
+    var lk = function (x) { return e(x).replace(MD_LINK, '<a href="$2" style="color:rgb(5,99,193);text-decoration:underline">$1</a>').replace(BOLD_RE, '<b>$1</b>'); };
     var tbl = [], tflush = function () { if (!tbl.length) return; var TD = 'border:1px solid #bfbfbf;padding:4px 8px;vertical-align:top;' + MAIL_STYLE;
       out.push('<table style="border-collapse:collapse;margin:4px 0">' + tbl.map(function (cells, i) { return '<tr>' + cells.map(function (c) { return (i ? '<td style="' + TD + '">' : '<th style="' + TD + ';font-weight:bold;text-align:left;background:#f2f2f2">') + c.split('; ').map(lk).join('<br>') + (i ? '</td>' : '</th>'); }).join('') + '</tr>'; }).join('') + '</table>'); tbl = []; };
     lines.forEach(function (l) { if (TBL_RE.test(l)) { flush(); tbl.push(tblCells(l)); return; } tflush(); var m = l.match(BUL_RE); if (m) { list.push({ l: m[1].length >= 2 ? 1 : 0, t: m[2] }); return; } flush(); out.push('<div style="' + MAIL_STYLE + '">' + (l.trim() ? lk(l) : '<br>') + '</div>'); });
@@ -147,11 +149,14 @@
       var groups = {}; ts.forEach(function (t) { (groups[t.g] = groups[t.g] || []).push(t); });
       Object.keys(groups).forEach(function (g) {
         var h = document.createElement('div'); h.className = 'grp'; h.textContent = a[1] + ' · ' + g; L.appendChild(h);
-        var d = document.createElement('div'); d.className = 'tl'; groups[g].forEach(function (t) { var b = document.createElement('button'); b.type = 'button'; b.textContent = t.n; b.onclick = function () { open(t); }; d.appendChild(b); }); L.appendChild(d);
+        var d = document.createElement('div'); d.className = 'tl';
+        if (a[0] === 'contact' && g === 'Enquiry responses' && aiOk()) { var ab = document.createElement('button'); ab.type = 'button'; ab.innerHTML = '<b>✨ ' + esc(AI_T.n) + '</b><div class="note" style="margin:2px 0 0">Reads this email, answers their questions, offers times for an online discussion and adds them to Vincere if missing.</div>'; ab.onclick = function () { open(AI_T); }; d.appendChild(ab); }
+        groups[g].forEach(function (t) { var b = document.createElement('button'); b.type = 'button'; b.textContent = t.n; b.onclick = function () { open(t); }; d.appendChild(b); }); L.appendChild(d);
       });
     });
   }
   function open(t) {
+    if (t && t.ai) return aiOpen();
     CUR = t; TV = {}; $('#list').hidden = true; var ed = $('#ed'); ed.hidden = false; var v = vars();
     var h = '<button class="back" type="button" id="back">← All templates</button><div style="font-weight:700;font-size:14px">' + esc(t.n) + '</div><div class="two">';
     if (t.vars.indexOf('sal') >= 0) h += '<div><label>Salutation</label><select data-v="sal"><option>Pak</option><option>Bu</option><option>Mas</option><option>Mbak</option></select></div>';
@@ -258,12 +263,73 @@
         .catch(function (e) { $('#mySave').disabled = false; msg(e.message, 'err'); });
     };
   }
-  function pv() { var b = $('#body'), box = $('#pvBox'); if (!b || !box) return; var has = b.value.split('\n').some(function (l) { return TBL_RE.test(l); }); box.hidden = !has; if (has) $('#pv').innerHTML = mailHtml(b.value); }
+  // ---------- Smart reply to a client enquiry (Dec 2026, Andrew only) ----------
+  // n8n "Enquiry reply – Select Snippets (Andrew only)" reads the email, checks Vincere (adds the company and contact if missing),
+  // takes three free times from Andrew's Outlook calendar and has Claude draft the reply in his style. The server also checks the user.
+  var AI_URL = 'https://n8n-4d6u.srv2126654.hstgr.cloud/webhook/enquiry/run', AI_USERS = [29640];
+  var AI_T = { id: 'eai', ai: true, g: 'Enquiry responses', e: 'contact', n: 'Smart reply to this enquiry (AI)', ch: 'email', vars: [], body: function () { return AI.text || ''; } };
+  var AI = { key: '', text: '', res: null };
+  function aiOk() { var x = SESS(); return !!(x && AI_USERS.indexOf(Number(x.uid)) >= 0); }
+  function aiStatus(r) {
+    var V = (r && r.vincere) || {}, out = [], one = function (lbl, x) { if (!x) return; var s = x.status;
+      out.push(lbl + ': ' + (s === 'found' ? 'already in Vincere – ' + esc(x.name) + (x.id ? ' (#' + x.id + ')' : '') : s === 'created' ? '<b>added to Vincere</b> – ' + esc(x.name) + ' (#' + x.id + ')' : s === 'would_create' ? 'not in Vincere – would add ' + esc(x.name) : s === 'error' ? '<span style="color:var(--bad)">' + esc(x.msg) + '</span>' : esc(x.msg || s))); };
+    one('Contact', V.contact); one('Company', V.company);
+    var h = '<div class="note" style="font-size:12px;color:#1f2a37">' + out.join('<br>') + '</div>';
+    if (r.summary) h = '<div class="note" style="font-size:12px"><b>They want:</b> ' + esc(r.summary) + '</div>' + h;
+    if (r.flags && r.flags.length) h += '<div class="note" style="font-size:12px;color:#9a4d00;margin-top:6px"><b>Check:</b><br>' + r.flags.map(esc).join('<br>') + '</div>';
+    if (r.attachments && r.attachments.length) h += '<div class="note" style="font-size:12px;margin-top:6px"><b>Attach in the reply:</b> ' + r.attachments.map(esc).join(', ') + '</div>';
+    if (!r.is_client_enquiry) h += '<div class="note" style="font-size:12px;color:var(--bad)">This does not look like a client enquiry. Check the draft before using it.</div>';
+    return h;
+  }
+  function aiOpen() {
+    CUR = AI_T; TV = {}; $('#list').hidden = true; var ed = $('#ed'); ed.hidden = false;
+    var key = ITEM ? (ITEM.itemId || ITEM.subject || '') + '|' + FROM.email : '';
+    if (AI.key !== key) { AI.key = key; AI.text = ''; AI.res = null; }
+    ed.innerHTML = '<button class="back" type="button" id="back">← All templates</button><div style="font-weight:700;font-size:14px">✨ ' + esc(AI_T.n) + '</div>' +
+      '<div class="note">Reads this email, answers every question in your style and proposes an online discussion with three free times from your calendar. It also checks Vincere for the company and contact and adds them if they are missing.</div>' +
+      '<div class="two"><div><label>Language</label><select id="aiLang"><option value="">Same as the email</option><option value="en">English</option><option value="id">Bahasa Indonesia</option></select></div><div><label>Vincere</label><select id="aiAdd"><option value="1">Add if missing</option><option value="0">Only check</option></select></div></div>' +
+      '<label>Extra instruction (optional)</label><input id="aiExtra" placeholder="e.g. mention we placed a similar role last month; keep it short">' +
+      '<label>Your Outlook booking link (remembered)</label><input id="aiBook" placeholder="https://outlook.office.com/bookwithme/user/…">' +
+      '<div class="btns"><button class="btn" type="button" id="aiGo">Write the reply</button></div><div class="st" id="aiSt"></div><div id="aiInfo"></div>' +
+      '<div id="aiOut" hidden><label>Message</label><textarea id="body"></textarea><div id="pvBox" hidden><label>How the email will look</label><div id="pv" style="background:#fff;border:1px solid #dde3ea;border-radius:6px;padding:8px;max-height:320px;overflow:auto;font-size:12px"></div></div>' +
+      '<div class="note">Lines in **double asterisks** are bold in the email. The reply keeps the email’s own subject; Outlook adds your signature. Attach the suggested PDFs in the reply window.</div>' +
+      '<label class="chk"><input type="checkbox" id="log" checked> Log this reply on the person’s Vincere record</label>' +
+      '<div class="btns"><button class="btn" type="button" id="rp">Reply in Outlook</button><button class="btn q" type="button" id="ra">Reply all</button><button class="btn q" type="button" id="cp">Copy</button></div><div class="st" id="st"></div></div>';
+    $('#back').onclick = drawList; $('#aiBook').value = LS.get('booklink') || '';
+    $('#aiBook').addEventListener('input', function () { LS.set('booklink', $('#aiBook').value.trim()); });
+    $('#body').addEventListener('input', function () { AI.text = $('#body').value; pv(); });
+    $('#rp').onclick = function () { reply(false); }; $('#ra').onclick = function () { reply(true); }; $('#cp').onclick = copy;
+    $('#aiGo').onclick = aiRun;
+    if (AI.res) aiShow(AI.res);
+    if (!ITEM) { $('#aiGo').disabled = true; $('#aiSt').textContent = 'Open the enquiry email first.'; }
+  }
+  function aiShow(r) {
+    AI.res = r; if (!AI.text) AI.text = tidyBullets(r.text);
+    $('#aiInfo').innerHTML = aiStatus(r); $('#aiOut').hidden = false; $('#body').value = AI.text; pv();
+    $('#aiGo').textContent = 'Write it again';
+  }
+  function aiRun() {
+    var st = $('#aiSt'), go = $('#aiGo'); if (!ITEM || !ITEM.body) { st.className = 'st err'; st.textContent = 'Open the enquiry email first.'; return; }
+    go.disabled = true; st.className = 'st'; st.textContent = 'Reading the email, checking Vincere and your calendar, writing the reply… (about 30 seconds)';
+    ITEM.body.getAsync(Office.CoercionType.Text, function (b) {
+      if (b.status !== Office.AsyncResultStatus.Succeeded) { go.disabled = false; st.className = 'st err'; st.textContent = 'Outlook did not give the text of this email: ' + (b.error && b.error.message); return; }
+      var rec = ''; try { rec = ITEM.dateTimeCreated ? new Date(ITEM.dateTimeCreated).toISOString() : ''; } catch (e) {}
+      var req = { sess: sessTok(), from: FROM, subject: ITEM.subject || '', body_text: String(b.value || '').slice(0, 20000), received: rec, book: $('#aiBook').value.trim(), lang: $('#aiLang').value, extra: $('#aiExtra').value.trim(), dry_run: $('#aiAdd').value === '0' };
+      fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) }).then(function (r) { return r.text(); }).then(function (t) {
+        var j = null; try { j = JSON.parse(t); } catch (e) {}
+        go.disabled = false;
+        if (!j) { st.className = 'st err'; st.textContent = 'Server error: ' + String(t).slice(0, 160); return; }
+        if (!j.ok) { st.className = 'st err'; st.textContent = j.error || 'That did not work. Try again.'; if (/sign/i.test(j.error || '')) { sessClear(); askSignIn(load); } return; }
+        AI.text = ''; st.className = 'st ok'; st.textContent = 'Done. Read it through, edit anything, then Reply in Outlook.'; aiShow(j);
+      }).catch(function (e) { go.disabled = false; st.className = 'st err'; st.textContent = 'Could not reach the server (' + e.message + '). Try again.'; });
+    });
+  }
+  function pv() { var b = $('#body'), box = $('#pvBox'); if (!b || !box) return; var has = b.value.split('\n').some(function (l) { return TBL_RE.test(l); }) || (CUR && CUR.ai && /\*\*[^*\n]+\*\*/.test(b.value)); box.hidden = !has; if (has) $('#pv').innerHTML = mailHtml(b.value); }
   function fill() { $('#body').value = tidyBullets(CUR.body(vars())); pv(); }
   function msg(t, c) { var s = $('#st'); s.className = 'st' + (c ? ' ' + c : ''); s.textContent = t; }
   function html(text) { return mailHtml(text) + '<div style="' + MAIL_STYLE + '"><br></div>'; } // blank line before Outlook adds the signature
   function copy() { var raw = $('#body').value, b = linkPlain(raw);
-    if (window.ClipboardItem && raw.split('\n').some(function (l) { return TBL_RE.test(l); })) { navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mailHtml(raw)], { type: 'text/html' }), 'text/plain': new Blob([b], { type: 'text/plain' }) })]).then(function () { msg('Copied with the table.', 'ok'); }, function () { msg('Select the text and press Ctrl+C.', 'err'); }); return; }
+    if (window.ClipboardItem && (raw.split('\n').some(function (l) { return TBL_RE.test(l); }) || /\*\*[^*\n]+\*\*/.test(raw))) { navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([mailHtml(raw)], { type: 'text/html' }), 'text/plain': new Blob([b], { type: 'text/plain' }) })]).then(function () { msg('Copied with the table.', 'ok'); }, function () { msg('Select the text and press Ctrl+C.', 'err'); }); return; }
     try { navigator.clipboard.writeText(b).then(function () { msg('Copied.', 'ok'); }, function () { msg('Select the text and press Ctrl+C.', 'err'); }); } catch (e) { msg('Select the text and press Ctrl+C.', 'err'); } }
   function reply(all) {
     if (!ITEM) { msg('Open an email first.', 'err'); return; }
