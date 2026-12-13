@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0" xsi:type="MailApp">
+  <Id>8d3f6a2e-4c1b-4f5e-9a7d-5e2b1c0d9f41</Id>
+  <Version>1.1.0.0</Version>
+  <ProviderName>Select Headhunter Indonesia</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Select Snippets"/>
+  <Description DefaultValue="Reply to an email with a Select Headhunter template and log it on the Vincere record."/>
+  <IconUrl DefaultValue="https://andrewjkt.github.io/select-snippets/icon-64.png"/>
+  <HighResolutionIconUrl DefaultValue="https://andrewjkt.github.io/select-snippets/icon-128.png"/>
+  <SupportUrl DefaultValue="https://www.selectheadhunter.com"/>
+  <AppDomains>
+    <AppDomain>https://andrewjkt.github.io</AppDomain><AppDomain>https://selectheadhunter.app.n8n.cloud</AppDomain>
+  </AppDomains>
+  <Hosts><Host Name="Mailbox"/></Hosts>
+  <Requirements><Sets><Set Name="Mailbox" MinVersion="1.1"/></Sets></Requirements>
+  <FormSettings>
+    <Form xsi:type="ItemRead">
+      <DesktopSettings><SourceLocation DefaultValue="https://andrewjkt.github.io/select-snippets/pane.html"/><RequestedHeight>450</RequestedHeight></DesktopSettings>
+    </Form>
+    <Form xsi:type="ItemEdit">
+      <DesktopSettings><SourceLocation DefaultValue="https://andrewjkt.github.io/select-snippets/pane.html"/></DesktopSettings>
+    </Form>
+  </FormSettings>
+  <Permissions>ReadWriteItem</Permissions>
+  <Rule xsi:type="RuleCollection" Mode="Or">
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Read"/>
+    <Rule xsi:type="ItemIs" ItemType="Message" FormType="Edit"/>
+  </Rule>
+  <DisableEntityHighlighting>false</DisableEntityHighlighting>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/mailappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Requirements><bt:Sets DefaultMinVersion="1.3"><bt:Set Name="Mailbox"/></bt:Sets></Requirements>
+    <Hosts>
+      <Host xsi:type="MailHost">
+        <DesktopFormFactor>
+          <ExtensionPoint xsi:type="MessageReadCommandSurface">
+            <OfficeTab id="TabDefault">
+              <Group id="shsGroup">
+                <Label resid="grpLabel"/>
+                <Control xsi:type="Button" id="shsButton">
+                  <Label resid="btnLabel"/>
+                  <Supertip><Title resid="btnLabel"/><Description resid="btnDesc"/></Supertip>
+                  <Icon><bt:Image size="16" resid="i16"/><bt:Image size="32" resid="i32"/><bt:Image size="80" resid="i80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><SourceLocation resid="paneUrl"/></Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+          <ExtensionPoint xsi:type="MessageComposeCommandSurface">
+            <OfficeTab id="TabDefault">
+              <Group id="shsGroupCompose">
+                <Label resid="grpLabel"/>
+                <Control xsi:type="Button" id="shsButtonCompose">
+                  <Label resid="btnLabel"/>
+                  <Supertip><Title resid="btnLabel"/><Description resid="btnDescCompose"/></Supertip>
+                  <Icon><bt:Image size="16" resid="i16"/><bt:Image size="32" resid="i32"/><bt:Image size="80" resid="i80"/></Icon>
+                  <Action xsi:type="ShowTaskpane"><SourceLocation resid="paneUrl"/></Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="i16" DefaultValue="https://andrewjkt.github.io/select-snippets/icon-16.png"/>
+        <bt:Image id="i32" DefaultValue="https://andrewjkt.github.io/select-snippets/icon-32.png"/>
+        <bt:Image id="i80" DefaultValue="https://andrewjkt.github.io/select-snippets/icon-80.png"/>
+      </bt:Images>
+      <bt:Urls><bt:Url id="paneUrl" DefaultValue="https://andrewjkt.github.io/select-snippets/pane.html"/></bt:Urls>
+      <bt:ShortStrings><bt:String id="grpLabel" DefaultValue="Select Headhunter"/><bt:String id="btnLabel" DefaultValue="Select Snippets"/></bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="btnDesc" DefaultValue="Reply with a Select Headhunter template and log it on the Vincere record."/>
+        <bt:String id="btnDescCompose" DefaultValue="Write this reply with a Select Headhunter template (text and attachments) and log it on the Vincere record."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>
